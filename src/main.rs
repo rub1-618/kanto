@@ -5,17 +5,24 @@ mod core;
 mod local;
 mod cloud;
 mod setup;
+mod memory;
 
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok(); // HF_TOKEN from .env
-    let mut history: Vec<(String, String)> = Vec::new();
-    // (optimized prompt, compressed answer)
 
     if let Err(e) = setup::ensure_directories() {
         eprintln!("{e}");
         return;
     }
+
+    let mut history = match memory::load() {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("{}", e);
+            return;
+        }
+    };
 
     loop {
         println!("Enter prompt (empty to exit): ");
@@ -30,7 +37,21 @@ async fn main() {
             Ok(answer) => {
                 println!("Answer: {answer}");
                 let compressed_answer = local::optimize(&answer).await;
-                history.push((optimized_prompt, compressed_answer));
+
+                history.push(memory::Turn {
+                    role: "user".to_string(),
+                    content: optimized_prompt
+                });
+
+                history.push(memory::Turn {
+                    role: "assistant".to_string(),
+                    content: compressed_answer
+                });
+
+                match memory::save(&history) {
+                    Ok(_) => {},
+                    Err(e) => eprintln!("{}", e)
+                }
             }
             Err(e) => eprintln!("Council failed: {e}")
         }
@@ -38,13 +59,13 @@ async fn main() {
     
 }
 
-fn add_context(history: &[(String, String)], prompt: &str) -> String {
+fn add_context(history: &[memory::Turn], prompt: &str) -> String {
     let start = history.len().saturating_sub(CONTEXT_TURNS);
     let mut s = String::new();
-    for (q, a) in &history[start..] {
-        s.push_str(&format!("User {q}\nAssistant: {a}\n"));
+    for t in &history[start..] {
+        s.push_str(&format!("{}: {}\n", t.role, t.content));
     }
-    s.push_str(&format!("User: {prompt}"));
+    s.push_str(&format!("user: {prompt}"));
     s
 }
 

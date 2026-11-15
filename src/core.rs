@@ -26,7 +26,7 @@ pub const CHAIRMAN_MAX_TOKENS: u32 = 700;
 
 pub const KANTO_MAIN_DIR: &str  = ".local/share/kanto";
 pub const KANTO_MEM_DIR: &str   = ".local/share/kanto/mem";
-pub const KANTO_HISTORY_DIR: &str   = ".local/share/kanto/mem/history.json"; // debug
+pub const KANTO_HISTORY_FILE: &str   = ".local/share/kanto/mem/history.json"; // debug
 
 pub static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
