@@ -1,1 +1,6 @@
 # kanto
+
+TUI
+
+ratatui
+crossterm
