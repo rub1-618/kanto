@@ -11,7 +11,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Block, Paragraph, ListItem, List}
 };
-// use crate::core::*;
+use crate::core::*;
 
 mod core;
 mod local;
@@ -118,8 +118,9 @@ impl App {
     }
 
     // todo: llm call
-    fn submit_message(&mut self) {
+    async fn submit_message(&mut self) {
         self.messages.push(self.input.clone());
+        self.run_llm(self.input.clone()).await;
         self.input.clear();
         self.reset_cursor();
     }
@@ -129,7 +130,7 @@ impl App {
         let event = self.event_stream.next().fuse().await;
         match event {
             Some(Ok(evt)) => match evt {
-                Event::Key(key) if key.kind ==KeyEventKind::Press => self.on_key_event(key),
+                Event::Key(key) if key.kind == KeyEventKind::Press => {self.on_key_event(key).await;},
                 Event::Mouse(_) => {},
                 Event::Resize(_, _) => {}
                 _ => {}
@@ -139,7 +140,7 @@ impl App {
         Ok(())
     }
 
-    fn on_key_event(&mut self, key: KeyEvent) {
+    async fn on_key_event(&mut self, key: KeyEvent) {
         match self.input_mode {
 
             InputMode::Normal => match (key.modifiers, key.code) {
@@ -154,12 +155,12 @@ impl App {
             }
 
             InputMode::Editing => match (key.modifiers, key.code) {
-                (_, KeyCode::Enter)     => self.submit_message(), // todo: Shift-Enter -- \n
-                (_, KeyCode::Char(to_insert)) => self.enter_char(to_insert),
-                (_, KeyCode::Backspace) => self.delete_char(),
-                (_, KeyCode::Right)     => self.move_cursor_right(),
-                (_, KeyCode::Left)      => self.move_cursor_left(),
-                (_, KeyCode::Esc)       => self.input_mode = InputMode::Normal,
+                (_, KeyCode::Enter)     => {self.submit_message().await;} // todo: Shift-Enter -- \n
+                (_, KeyCode::Char(to_insert)) => {self.enter_char(to_insert);},
+                (_, KeyCode::Backspace) => {self.delete_char();},
+                (_, KeyCode::Right)     => {self.move_cursor_right();},
+                (_, KeyCode::Left)      => {self.move_cursor_left();},
+                (_, KeyCode::Esc)       => {self.input_mode = InputMode::Normal;},
                 _ => {}
             }
         }
@@ -229,75 +230,67 @@ impl App {
         frame.render_widget(messages, messages_area);
     }
 
+    async fn run_llm(&mut self, input: String) {
+        dotenvy::dotenv().ok(); // HF_TOKEN from .env
+
+        if let Err(e) = setup::ensure_directories() {
+            eprintln!("{e}");
+            return;
+        }
+
+        let mut history = match memory::load() {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("{}", e);
+                return;
+            }
+        };
+
+        loop {
+            if input.is_empty() { break; }
+
+            let optimized_prompt = local::optimize(&input).await;
+            println!("Optimized prompt: {optimized_prompt}");
+
+            let full_optimized_prompt = add_context(&history, &optimized_prompt);
+            match cloud::run_council(&full_optimized_prompt).await {
+                Ok(answer) => {
+                    println!("Answer: {answer}");
+                    self.messages.push(answer.clone());
+                    let compressed_answer = local::optimize(&answer).await;
+
+                    history.push(memory::Turn {
+                        role: "user".to_string(),
+                        content: optimized_prompt
+                    });
+
+                    history.push(memory::Turn {
+                        role: "assistant".to_string(),
+                        content: compressed_answer
+                    });
+
+                    match memory::save(&history) {
+                        Ok(_) => {},
+                        Err(e) => eprintln!("{}", e)
+                    }
+                }
+                Err(e) => eprintln!("Council failed: {e}")
+            }
+        }
+        
+    }
+
     fn quit(&mut self) {
         self.running = false;
     }
 }
 
-// #[tokio::main]
-// async fn main() {
-//     dotenvy::dotenv().ok(); // HF_TOKEN from .env
-
-//     if let Err(e) = setup::ensure_directories() {
-//         eprintln!("{e}");
-//         return;
-//     }
-
-//     let mut history = match memory::load() {
-//         Ok(h) => h,
-//         Err(e) => {
-//             eprintln!("{}", e);
-//             return;
-//         }
-//     };
-
-//     loop {
-//         println!("Enter prompt (empty to exit): ");
-//         let input = get_input();
-//         if input.is_empty() { break; }
-
-//         let optimized_prompt = local::optimize(&input).await;
-//         println!("Optimized prompt: {optimized_prompt}");
-
-//         let full_optimized_prompt = add_context(&history, &optimized_prompt);
-//         match cloud::run_council(&full_optimized_prompt).await {
-//             Ok(answer) => {
-//                 println!("Answer: {answer}");
-//                 let compressed_answer = local::optimize(&answer).await;
-
-//                 history.push(memory::Turn {
-//                     role: "user".to_string(),
-//                     content: optimized_prompt
-//                 });
-
-//                 history.push(memory::Turn {
-//                     role: "assistant".to_string(),
-//                     content: compressed_answer
-//                 });
-
-//                 match memory::save(&history) {
-//                     Ok(_) => {},
-//                     Err(e) => eprintln!("{}", e)
-//                 }
-//             }
-//             Err(e) => eprintln!("Council failed: {e}")
-//         }
-//     }
-    
-// }
-
-// fn add_context(history: &[memory::Turn], prompt: &str) -> String {
-//     let start = history.len().saturating_sub(CONTEXT_TURNS);
-//     let mut s = String::new();
-//     for t in &history[start..] {
-//         s.push_str(&format!("{}: {}\n", t.role, t.content));
-//     }
-//     s.push_str(&format!("user: {prompt}"));
-//     s
-// }
-
-// fn get_input() -> String {
-//     let mut input = String::new();
-//     std::io::stdin().read_line(&mut input).unwrap();
-//     input.trim().to_string()
-// }
+fn add_context(history: &[memory::Turn], prompt: &str) -> String {
+    let start = history.len().saturating_sub(CONTEXT_TURNS);
+    let mut s = String::new();
+    for t in &history[start..] {
+        s.push_str(&format!("{}: {}\n", t.role, t.content));
+    }
+    s.push_str(&format!("user: {prompt}"));
+    s
+}
