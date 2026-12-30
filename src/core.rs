@@ -80,4 +80,8 @@ pub struct HFMessage {
     pub role: String,
     pub content: Option<String>,
     pub reasoning: Option<String>
-} 
+}
+
+pub fn mangle_error(err: String) -> String {
+    format!("! [Error] {err}")
+}

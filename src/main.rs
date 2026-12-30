@@ -9,11 +9,12 @@ use ratatui::{
     Frame, 
     layout::{Constraint, Layout, Position, Rect, Margin},
     style::{Color, Modifier, Style, Stylize},
-    text::{Line, Span, Text},
+    text::{Line, Text},
     widgets::{
-        Block, List,
-        ListItem, Paragraph, Scrollbar,
-        ScrollbarOrientation, ScrollbarState
+        Block, Wrap,
+        Paragraph, 
+        // Scrollbar,
+        // ScrollbarOrientation, ScrollbarState
     }
 };
 use crate::core::*;
@@ -47,7 +48,7 @@ pub struct App {
     messages: Vec<String>,
 
     // scrollbar
-    vertical: ScrollbarState
+    // vertical: ScrollbarState
 }
 
 enum InputMode {
@@ -65,7 +66,7 @@ impl App {
             input_mode: InputMode::Normal,
             messages: Vec::new(),
             character_index: 0,
-            vertical: ScrollbarState::new(256)
+            // vertical: ScrollbarState::new(256)
         }
     }
 
@@ -170,8 +171,8 @@ impl App {
                 (_, KeyCode::Right)     => {self.move_cursor_right();},
                 (_, KeyCode::Left)      => {self.move_cursor_left();},
                 (_, KeyCode::Esc)       => {self.input_mode = InputMode::Normal;},
-                (_, KeyCode::Up)        => self.vertical.next(),
-                (_, KeyCode::Down)           => self.vertical.prev(),
+                // (_, KeyCode::Up)        => self.vertical.next(),
+                // (_, KeyCode::Down)           => self.vertical.prev(),
                 _ => {}
             }
         }
@@ -228,40 +229,42 @@ impl App {
             )),
         }
 
-        let messages: Vec<ListItem> = self
-            .messages
+        let lines = self.messages
             .iter()
-            .enumerate()
-            .map(|(_, m)| {
-                let content = Line::from(Span::raw(m));
-                ListItem::new(content)
-            })
-            .collect();
-        let messages = List::new(messages).block(Block::bordered().title("Chat"));
+            .map(|m| Line::from(m.as_str()))
+            .collect::<Vec<_>>();
+
+            let content = Text::from(lines);
+
+        let messages = Paragraph::new(content)
+            .block(Block::bordered()
+            .title("Chat"))
+            .wrap(Wrap { trim: true });
+
         frame.render_widget(messages, messages_area);
-        self.render_vertical_scrollbar(frame, messages_area);
+        // self.render_vertical_scrollbar(frame, messages_area);
     }
 
-    fn render_vertical_scrollbar(&mut self, frame: &mut Frame, area: Rect) {
-        let scrollabar = Scrollbar::new(ScrollbarOrientation::VerticalRight);
-        frame.render_stateful_widget(
-            scrollabar,
-            area.inner(Margin {vertical: 1, horizontal: 0,}),
-            &mut self.vertical
-        );
-    }
+    // fn render_vertical_scrollbar(&mut self, frame: &mut Frame, area: Rect) {
+    //     let scrollabar = Scrollbar::new(ScrollbarOrientation::VerticalRight);
+    //     frame.render_stateful_widget(
+    //         scrollabar,
+    //         area.inner(Margin {vertical: 1, horizontal: 0,}),
+    //         &mut self.vertical
+    //     );
+    // }
 
     async fn run_llm(&mut self, input: String) {
         dotenvy::dotenv().ok(); // HF_TOKEN from .env
 
-        if let Err(e) = setup::ensure_directories() {
-            let text = format!("! [Error] {e}");
-            self.messages.push(text);
+        if let Err(err) = setup::ensure_directories() {
+            let msg = mangle_error(err.to_string());
+            self.messages.push(msg);
             return;
         }
 
         // debug
-        self.messages.push("! [DEBUG] run started".to_string());
+        // self.messages.push("! [DEBUG] run started".to_string());
 
         let mut history = match memory::load() {
             Ok(h) => h,
@@ -272,7 +275,10 @@ impl App {
             }
         };
 
-        let optimized_prompt = local::optimize(&input).await;
+        let optimized_prompt = match local::optimize(&input).await {
+            Ok(op) => op,
+            Err(err) => { self.messages.push(err); input },
+        };
 
         // debug
         // let text = format!("Optimized prompt: {optimized_prompt}");
@@ -283,11 +289,14 @@ impl App {
             Ok(resp_raw) => {
 
                 // debug
-                self.messages.push("! [DEBUG] council returned answer".to_string());
+                // self.messages.push("! [DEBUG] council returned answer".to_string());
 
                 let response = format!("- {resp_raw}");
                 self.messages.push(response.clone());
-                let compressed_answer = local::optimize(&resp_raw).await;
+                let compressed_answer = match local::optimize(&resp_raw).await {
+                    Ok(ca) => ca,
+                    Err(err) => { self.messages.push(err); resp_raw }
+                };
 
                 history.push(memory::Turn {
                     role: "user".to_string(),
@@ -301,15 +310,15 @@ impl App {
 
                 match memory::save(&history) {
                     Ok(_) => {},
-                    Err(e) => {
-                        let text = format!("! [Error] {e}");
-                        self.messages.push(text);
+                    Err(err) => {
+                        let msg = mangle_error(err.to_string());
+                        self.messages.push(msg);
                     }
                 }
             }
             Err(e) => {
-                let text = format!("! [Error] Council failed: {e}");
-                self.messages.push(text);
+                let msg = mangle_error(format!("Council failed: {e}"));
+                self.messages.push(msg);
             }
         }
     }

@@ -57,7 +57,13 @@ pub async fn request_cloud(
         return Err(msg);
     }
 
-    let response = if resp.starts_with(": ") { resp.trim_prefix(": ").to_string() } else { resp };
+    let response = if resp.starts_with(": ") {
+        resp.trim_prefix(": ").to_string()
+    } else if resp.starts_with(":") {
+        resp.trim_prefix(":").to_string()
+    } else if resp.starts_with(" :") {
+        resp.trim_prefix(" :").to_string()
+    } else { resp };
 
     Ok(response)
 }
