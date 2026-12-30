@@ -7,7 +7,7 @@ use futures::{FutureExt, StreamExt};
 use ratatui::{
     DefaultTerminal, 
     Frame, 
-    layout::{Constraint, Layout, Position, Rect, Margin},
+    layout::{Constraint, Layout, Position},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Text},
     widgets::{
@@ -184,7 +184,7 @@ impl App {
             Constraint::Length(1),
             Constraint::Length(3),
             Constraint::Min(1),
-        ]);
+        ]);  
         let [help_area, input_area, messages_area] = frame.area().layout(&layout);
         let (msg, style) = match self.input_mode {
             InputMode::Normal => (

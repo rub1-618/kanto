@@ -84,8 +84,8 @@ pub async fn run_council(prompt: &str) -> Result<String, String> {
     for (model, result) in outputs {
         match result {
             Ok(Ok(out)) => answers.push(out),
-            Ok(Err(e)) => eprintln!("{model} failed: {e}"),
-            Err(_) => eprintln!("{model} timed out"),
+            Ok(Err(e)) => return Err(mangle_error(format!("{model} failed: {e}"))),
+            Err(_) => return Err(mangle_error(format!("{model} timed out"))),
         }
     }
 

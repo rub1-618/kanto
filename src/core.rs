@@ -83,5 +83,9 @@ pub struct HFMessage {
 }
 
 pub fn mangle_error(err: String) -> String {
-    format!("! [Error] {err}")
+    if err.starts_with("! [Error] ") {
+        err
+    } else {
+        format!("! [Error] {err}")
+    }
 }
