@@ -22,7 +22,7 @@ mod core;
 mod local;
 mod cloud;
 mod setup;
-// mod memory;
+mod memory;
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
@@ -127,7 +127,8 @@ impl App {
     }
 
     async fn submit_message(&mut self) {
-        self.messages.push(self.input.clone());
+        let full_input = format!("> {}", self.input.clone());
+        self.messages.push(full_input);
         self.run_llm(self.input.clone()).await;
         self.input.clear();
         self.reset_cursor();
@@ -232,7 +233,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(_, m)| {
-                let content = Line::from(Span::raw(format!("- {m}")));
+                let content = Line::from(Span::raw(m));
                 ListItem::new(content)
             })
             .collect();
@@ -253,22 +254,23 @@ impl App {
     async fn run_llm(&mut self, input: String) {
         dotenvy::dotenv().ok(); // HF_TOKEN from .env
 
-        // if let Err(e) = setup::ensure_directories() {
-        //     let text = format!("[Error] {e}");
-        //     self.messages.push(text);
-        //     return;
-        // }
+        if let Err(e) = setup::ensure_directories() {
+            let text = format!("! [Error] {e}");
+            self.messages.push(text);
+            return;
+        }
 
-        // eprintln!("[DEBUG] run started");
+        // debug
+        self.messages.push("! [DEBUG] run started".to_string());
 
-        // let mut history = match memory::load() {
-        //     Ok(h) => h,
-        //     Err(e) => {
-        //         let text = format!("[Error] {e}");
-        //         self.messages.push(text);
-        //         return;
-        //     }
-        // };
+        let mut history = match memory::load() {
+            Ok(h) => h,
+            Err(e) => {
+                let text = format!("! [Error] {e}");
+                self.messages.push(text);
+                return;
+            }
+        };
 
         let optimized_prompt = local::optimize(&input).await;
 
@@ -276,33 +278,37 @@ impl App {
         // let text = format!("Optimized prompt: {optimized_prompt}");
         // self.messages.push(text);
 
-        let full_optimized_prompt = add_context(&optimized_prompt);
+        let full_optimized_prompt = add_context(&history, &optimized_prompt);
         match cloud::run_council(&full_optimized_prompt).await {
-            Ok(answer) => {
-                // eprintln!("[DEBUG] council returned answer");
-                self.messages.push(answer.clone());
-                // let compressed_answer = local::optimize(&answer).await;
+            Ok(resp_raw) => {
 
-                // history.push(memory::Turn {
-                //     role: "user".to_string(),
-                //     content: optimized_prompt
-                // });
+                // debug
+                self.messages.push("! [DEBUG] council returned answer".to_string());
 
-                // history.push(memory::Turn {
-                //     role: "assistant".to_string(),
-                //     content: compressed_answer
-                // });
+                let response = format!("- {resp_raw}");
+                self.messages.push(response.clone());
+                let compressed_answer = local::optimize(&resp_raw).await;
 
-                // match memory::save(&history) {
-                //     Ok(_) => {},
-                //     Err(e) => {
-                //         let text = format!("[Error] {e}");
-                //         self.messages.push(text);
-                //     }
-                // }
+                history.push(memory::Turn {
+                    role: "user".to_string(),
+                    content: optimized_prompt
+                });
+
+                history.push(memory::Turn {
+                    role: "assistant".to_string(),
+                    content: compressed_answer
+                });
+
+                match memory::save(&history) {
+                    Ok(_) => {},
+                    Err(e) => {
+                        let text = format!("! [Error] {e}");
+                        self.messages.push(text);
+                    }
+                }
             }
             Err(e) => {
-                let text = format!("[Error] Council failed: {e}");
+                let text = format!("! [Error] Council failed: {e}");
                 self.messages.push(text);
             }
         }
@@ -313,13 +319,12 @@ impl App {
     }
 }
 
-// todo: history: &[memory::Turn],
-fn add_context(prompt: &str) -> String {
-    // let start = history.len().saturating_sub(CONTEXT_TURNS);
+fn add_context(history: &[memory::Turn], prompt: &str) -> String {
+    let start = history.len().saturating_sub(CONTEXT_TURNS);
     let mut s = String::new();
-    // for t in &history[start..] {
-    //     s.push_str(&format!("{}: {}\n", t.role, t.content));
-    // }
+    for t in &history[start..] {
+        s.push_str(&format!("{}: {}\n", t.role, t.content));
+    }
     s.push_str(&format!("user: {prompt}"));
     s
 }

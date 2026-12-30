@@ -28,8 +28,8 @@ pub const KANTO_HISTORY_FILE: &str   = ".local/share/kanto/mem/history.json"; //
 
 pub static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
-pub fn env(key: &str) -> anyhow::Result<String> {
-    std::env::var(key).map_err(|_| anyhow::anyhow!("{key} is not set"))
+pub fn env(key: &str) -> Result<String, String> {
+    std::env::var(key).map_err(|_| format!("{key} is not set"))
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

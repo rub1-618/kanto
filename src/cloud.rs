@@ -9,7 +9,7 @@ pub async fn request_cloud(
     model: &str,
     prompt: &str, 
     max_tokens: u32
-) -> anyhow::Result<String> {
+) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "max_tokens": max_tokens,
@@ -20,46 +20,49 @@ pub async fn request_cloud(
         ]
     });
 
-    let resp = CLIENT
+    let reqw = CLIENT
         .post(HF_URL)
         .bearer_auth(env("HF_TOKEN")?)
         .json(&body)
-        .send().await?;
+        .send().await.map_err(|e| e.to_string())?;
 
-    let status = resp.status();
+    // debug
+    // eprintln!("{:?}", reqw);
+
+    let status = reqw.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("HF {model}: {status}: {text}");
+        let text = reqw.text().await.unwrap_or_default();
+        let msg = format!("HF {model}: {status}: {text}");
+        return Err(msg);
     }
 
-    let json: HFResponse = resp.json().await?;
-    // let raw = resp.text().await?;
-    // eprintln!("RESP: {raw}");
-    // let json: serde_json::Value = serde_json::from_str(&raw)?;
-    // json["choices"][0]["message"]["content"]
-    //     .as_str()
-    //     .map(|s| s.trim().to_string())
-    //     .filter(|s| !s.is_empty())
-    //     .ok_or_else(|| anyhow::anyhow!("HF {model}: empty answer: {json}"))
-    
+    let json: HFResponse = reqw.json().await.map_err(|e| format!("Unable to get json response: {e}"))?;
 
     // debug
     // if let Some(t) = json["usage"]["tokens"].as_u64() {
     //     eprintln!("{model}: {t} tokens");
     // }
 
-    let answer = json.choices
+    let resp = json.choices
         .into_iter()
         .next()
         .and_then(|choice| choice.message.content)
         .unwrap_or_default();
 
-    anyhow::ensure!(!answer.is_empty(), "HF {model}: empty answer");
+    // debug
+    // eprintln!("{:?}", resp);
 
-    Ok(answer.to_string())
+    if resp.is_empty()  {
+        let msg = format!("HF {model}: empty response");
+        return Err(msg);
+    }
+
+    let response = if resp.starts_with(": ") { resp.trim_prefix(": ").to_string() } else { resp };
+
+    Ok(response)
 }
 
-pub async fn run_council(prompt: &str) -> anyhow::Result<String> {
+pub async fn run_council(prompt: &str) -> Result<String, String> {
     let duration = Duration::from_secs(COUNCIL_TIMEOUT_SECS);
 
     let outputs = join_all(HF_MODELS.iter()
@@ -80,7 +83,10 @@ pub async fn run_council(prompt: &str) -> anyhow::Result<String> {
         }
     }
 
-    anyhow::ensure!(!answers.is_empty(), "all council members failed");
+    if answers.is_empty() {
+        let msg = "all council members failed".to_string();
+        return Err(msg);
+    }
 
     if answers.len() == 1 { return Ok(answers.remove(0)); }
 
@@ -88,7 +94,7 @@ pub async fn run_council(prompt: &str) -> anyhow::Result<String> {
     for (i, a) in answers.iter().enumerate() {
         chairman_prompt.push_str(&format!("\n--- Answer {} ---\n{a}\n", i+1));
     }
-    chairman_prompt.push_str("\nSynthesize the best single answer. Fix errors, drop redundancy.");
+    chairman_prompt.push_str("\nSynthesize the best single response. Fix errors, drop redundancy.");
 
     request_cloud(CHAIRMAN_MODEL, &chairman_prompt, CHAIRMAN_MAX_TOKENS).await
 }
