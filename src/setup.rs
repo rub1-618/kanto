@@ -1,9 +1,9 @@
 use crate::core::*;
 use std::{fs, path::PathBuf};
 
-pub fn ensure_directories() -> anyhow::Result<()> {
+pub fn ensure_directories() -> Result<(), String> {
     
-    let home = std::env::var("HOME")?;
+    let home = std::env::var("HOME").map_err(|err| mangle_error(err.to_string()))?;
     let home_dir = PathBuf::from(home);
 
     // ~/.local/share/kanto
@@ -11,7 +11,7 @@ pub fn ensure_directories() -> anyhow::Result<()> {
     if !main_dir.exists() {
         fs::create_dir_all(main_dir)
             .map_err(|e|
-                anyhow::anyhow!("unable to setup '~/.local/share/kanto/': {e}")
+                mangle_error(format!("unable to setup '~/.local/share/kanto/': {e}"))
             )?;
     }
     
@@ -20,7 +20,7 @@ pub fn ensure_directories() -> anyhow::Result<()> {
     if !mem_dir.exists() {
         fs::create_dir_all(mem_dir)
             .map_err(|e|
-                anyhow::anyhow!("unable to setup '~/.local/share/kanto/mem/': {e}")
+                mangle_error(format!("unable to setup '~/.local/share/kanto/mem/': {e}"))
         )?;
     }
 
