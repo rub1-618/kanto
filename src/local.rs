@@ -1,7 +1,7 @@
 use crate::core::*;
 
 pub async fn request_local(text: &str) -> anyhow::Result<String> {
-    let request = ChatRequest {
+    let request = OllamaRequest {
         model: OLLAMA_MODEL.to_string(),
         messages: vec![
             ChatMessage { role: "system".into(), content: LOCAL_PROMPT.into() },
@@ -11,7 +11,7 @@ pub async fn request_local(text: &str) -> anyhow::Result<String> {
         keep_alive: -1,
     };
 
-    let parsed: ChatResponse = CLIENT
+    let parsed: OllamaResponse = CLIENT
         .post(OLLAMA_URL)
         .json(&request)
         .send().await?

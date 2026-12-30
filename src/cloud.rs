@@ -13,6 +13,7 @@ pub async fn request_cloud(
     let body = serde_json::json!({
         "model": model,
         "max_tokens": max_tokens,
+        "stream": ALLOW_STREAM,
         "messages": [
             { "role": "system", "content": CLOUD_PROMPT },
             { "role": "user",   "content": prompt },
@@ -31,17 +32,31 @@ pub async fn request_cloud(
         anyhow::bail!("HF {model}: {status}: {text}");
     }
 
-    let json: serde_json::Value = resp.error_for_status()?.json().await?;
+    let json: HFResponse = resp.json().await?;
+    // let raw = resp.text().await?;
+    // eprintln!("RESP: {raw}");
+    // let json: serde_json::Value = serde_json::from_str(&raw)?;
+    // json["choices"][0]["message"]["content"]
+    //     .as_str()
+    //     .map(|s| s.trim().to_string())
+    //     .filter(|s| !s.is_empty())
+    //     .ok_or_else(|| anyhow::anyhow!("HF {model}: empty answer: {json}"))
+    
 
-    if let Some(t) = json["usage"]["tokens"].as_u64() {
-        eprintln!("{model}: {t} tokens");
-    }
+    // debug
+    // if let Some(t) = json["usage"]["tokens"].as_u64() {
+    //     eprintln!("{model}: {t} tokens");
+    // }
 
-    json["choices"][0]["message"]["content"]
-        .as_str()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("HF {model}: empty answer"))
+    let answer = json.choices
+        .into_iter()
+        .next()
+        .and_then(|choice| choice.message.content)
+        .unwrap_or_default();
+
+    anyhow::ensure!(!answer.is_empty(), "HF {model}: empty answer");
+
+    Ok(answer.to_string())
 }
 
 pub async fn run_council(prompt: &str) -> anyhow::Result<String> {

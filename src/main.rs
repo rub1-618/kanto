@@ -5,11 +5,16 @@ use crossterm::event::{
 };
 use futures::{FutureExt, StreamExt};
 use ratatui::{
-    DefaultTerminal, Frame,
-    layout::{Constraint, Layout, Position},
-    style::{Color, Modifier, Style, Stylize}, 
+    DefaultTerminal, 
+    Frame, 
+    layout::{Constraint, Layout, Position, Rect, Margin},
+    style::{Color, Modifier, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{Block, Paragraph, ListItem, List}
+    widgets::{
+        Block, List,
+        ListItem, Paragraph, Scrollbar,
+        ScrollbarOrientation, ScrollbarState
+    }
 };
 use crate::core::*;
 
@@ -17,7 +22,7 @@ mod core;
 mod local;
 mod cloud;
 mod setup;
-mod memory;
+// mod memory;
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
@@ -39,7 +44,10 @@ pub struct App {
     input_mode: InputMode,
     
     // chat ctl
-    messages: Vec<String>
+    messages: Vec<String>,
+
+    // scrollbar
+    vertical: ScrollbarState
 }
 
 enum InputMode {
@@ -56,7 +64,8 @@ impl App {
             input: String::new(),
             input_mode: InputMode::Normal,
             messages: Vec::new(),
-            character_index: 0
+            character_index: 0,
+            vertical: ScrollbarState::new(256)
         }
     }
 
@@ -117,7 +126,6 @@ impl App {
         self.character_index = 0;
     }
 
-    // todo: llm call
     async fn submit_message(&mut self) {
         self.messages.push(self.input.clone());
         self.run_llm(self.input.clone()).await;
@@ -161,6 +169,8 @@ impl App {
                 (_, KeyCode::Right)     => {self.move_cursor_right();},
                 (_, KeyCode::Left)      => {self.move_cursor_left();},
                 (_, KeyCode::Esc)       => {self.input_mode = InputMode::Normal;},
+                (_, KeyCode::Up)        => self.vertical.next(),
+                (_, KeyCode::Down)           => self.vertical.prev(),
                 _ => {}
             }
         }
@@ -228,56 +238,74 @@ impl App {
             .collect();
         let messages = List::new(messages).block(Block::bordered().title("Chat"));
         frame.render_widget(messages, messages_area);
+        self.render_vertical_scrollbar(frame, messages_area);
+    }
+
+    fn render_vertical_scrollbar(&mut self, frame: &mut Frame, area: Rect) {
+        let scrollabar = Scrollbar::new(ScrollbarOrientation::VerticalRight);
+        frame.render_stateful_widget(
+            scrollabar,
+            area.inner(Margin {vertical: 1, horizontal: 0,}),
+            &mut self.vertical
+        );
     }
 
     async fn run_llm(&mut self, input: String) {
         dotenvy::dotenv().ok(); // HF_TOKEN from .env
 
-        if let Err(e) = setup::ensure_directories() {
-            eprintln!("{e}");
-            return;
-        }
+        // if let Err(e) = setup::ensure_directories() {
+        //     let text = format!("[Error] {e}");
+        //     self.messages.push(text);
+        //     return;
+        // }
 
-        let mut history = match memory::load() {
-            Ok(h) => h,
+        // eprintln!("[DEBUG] run started");
+
+        // let mut history = match memory::load() {
+        //     Ok(h) => h,
+        //     Err(e) => {
+        //         let text = format!("[Error] {e}");
+        //         self.messages.push(text);
+        //         return;
+        //     }
+        // };
+
+        let optimized_prompt = local::optimize(&input).await;
+
+        // debug
+        // let text = format!("Optimized prompt: {optimized_prompt}");
+        // self.messages.push(text);
+
+        let full_optimized_prompt = add_context(&optimized_prompt);
+        match cloud::run_council(&full_optimized_prompt).await {
+            Ok(answer) => {
+                // eprintln!("[DEBUG] council returned answer");
+                self.messages.push(answer.clone());
+                // let compressed_answer = local::optimize(&answer).await;
+
+                // history.push(memory::Turn {
+                //     role: "user".to_string(),
+                //     content: optimized_prompt
+                // });
+
+                // history.push(memory::Turn {
+                //     role: "assistant".to_string(),
+                //     content: compressed_answer
+                // });
+
+                // match memory::save(&history) {
+                //     Ok(_) => {},
+                //     Err(e) => {
+                //         let text = format!("[Error] {e}");
+                //         self.messages.push(text);
+                //     }
+                // }
+            }
             Err(e) => {
-                eprintln!("{}", e);
-                return;
-            }
-        };
-
-        loop {
-            if input.is_empty() { break; }
-
-            let optimized_prompt = local::optimize(&input).await;
-            println!("Optimized prompt: {optimized_prompt}");
-
-            let full_optimized_prompt = add_context(&history, &optimized_prompt);
-            match cloud::run_council(&full_optimized_prompt).await {
-                Ok(answer) => {
-                    println!("Answer: {answer}");
-                    self.messages.push(answer.clone());
-                    let compressed_answer = local::optimize(&answer).await;
-
-                    history.push(memory::Turn {
-                        role: "user".to_string(),
-                        content: optimized_prompt
-                    });
-
-                    history.push(memory::Turn {
-                        role: "assistant".to_string(),
-                        content: compressed_answer
-                    });
-
-                    match memory::save(&history) {
-                        Ok(_) => {},
-                        Err(e) => eprintln!("{}", e)
-                    }
-                }
-                Err(e) => eprintln!("Council failed: {e}")
+                let text = format!("[Error] Council failed: {e}");
+                self.messages.push(text);
             }
         }
-        
     }
 
     fn quit(&mut self) {
@@ -285,12 +313,13 @@ impl App {
     }
 }
 
-fn add_context(history: &[memory::Turn], prompt: &str) -> String {
-    let start = history.len().saturating_sub(CONTEXT_TURNS);
+// todo: history: &[memory::Turn],
+fn add_context(prompt: &str) -> String {
+    // let start = history.len().saturating_sub(CONTEXT_TURNS);
     let mut s = String::new();
-    for t in &history[start..] {
-        s.push_str(&format!("{}: {}\n", t.role, t.content));
-    }
+    // for t in &history[start..] {
+    //     s.push_str(&format!("{}: {}\n", t.role, t.content));
+    // }
     s.push_str(&format!("user: {prompt}"));
     s
 }
