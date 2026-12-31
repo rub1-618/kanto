@@ -58,14 +58,23 @@ pub async fn request_cloud(
     }
 
     let response = if resp.starts_with(": ") {
-        resp.trim_prefix(": ").to_string()
+        match resp.strip_prefix(": ") {
+            Some(r) => r,
+            None => &resp
+        }
     } else if resp.starts_with(":") {
-        resp.trim_prefix(":").to_string()
+        match resp.strip_prefix(":") {
+            Some(r) => r,
+            None => &resp
+        }
     } else if resp.starts_with(" :") {
-        resp.trim_prefix(" :").to_string()
-    } else { resp };
+        match resp.strip_prefix(" :") {
+            Some(r) => r,
+            None => &resp
+        }
+    } else { &resp };
 
-    Ok(response)
+    Ok(response.to_string())
 }
 
 pub async fn run_council(prompt: &str) -> Result<String, String> {
