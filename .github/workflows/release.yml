@@ -36,6 +36,6 @@ jobs:
           - name: Build
             run: cargo build --release
           - name: Release
-            run: gh release upload ${{ github.ref_name }} target/release/kanto.exe --generate-notes
+            run: gh release upload ${{ github.ref_name }} target/release/kanto.exe --clobber
             env:
               GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
