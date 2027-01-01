@@ -27,6 +27,7 @@ jobs:
 
 
     release-wundows:
+      needs: release-ubuntu
       runs-on: windows-latest
       steps:
           - uses: actions/checkout@v4
